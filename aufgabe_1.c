@@ -19,7 +19,7 @@ int zähler = 0;
 
 // variante 1
 // absichtlich ungeschützter Zugriff
-void* ungeschützterZugriff(void* arg){
+void* workerUngeschützterZugriff(void* arg){
     for (long i = 0; i<N; i++){
         zähler++;
     }
@@ -27,9 +27,23 @@ void* ungeschützterZugriff(void* arg){
 }
 
 
+void* ungeschützterZugriff(){
+
+
+    return NULL;
+}
 
 // variante 2
 void mutexGeschützterZugriff(){
+    pthread_t threads[THREADS];
+    for (int i = 0; i<THREADS; i++){
+        pthread_create(&threads[i], NULL, workerUngeschützterZugriff, NULL);
+    }
+    for (int i = 0; i<THREADS; i++){
+        pthread_join(threads[i], NULL);
+    }
+
+    printf("Ergebnis: %d, erwartet: %d\n", zähler, THREADS * N);
 }
 
 
@@ -41,14 +55,6 @@ void lokalerZähler(){
 
 
 int main(){
-    pthread_t threads[THREADS];
-    for (int i = 0; i<THREADS; i++){
-        pthread_create(&threads[i], NULL, ungeschützterZugriff, NULL);
-    }
-    for (int i = 0; i<THREADS; i++){
-        pthread_join(threads[i], NULL);
-    }
-
-    printf("Ergebnis: %d, erwartet: %d\n", zähler, THREADS * N);
+    mutexGeschützterZugriff();
     return 0;
 }
