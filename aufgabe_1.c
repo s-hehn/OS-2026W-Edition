@@ -1,4 +1,3 @@
-
 #include <stdio.h>
 #include <pthread.h>
 #include <time.h>
@@ -7,75 +6,124 @@
 // mehrere Threads erhöhen Zähler jeweils N-Mal
 // Threadzahl und N sind konfigurierbar
 
-/* Variantens
+/* Varianten
 1. absichtlich ungeschützter Zugriff als Fehlerdemonstration
 2. Mutex-geschützte Erhöhung bei jedem Zugriff
 3. Lokale Zähler pro Thread mit anschließender sicherer Zusammenführung
 */
 
-#define THREADS 4
-#define N 100000
-
 int zähler = 0;
+long n;
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
 // variante 1
 void* workerUngeschützterZugriff(void* arg){
-    for (long i = 0; i<N; i++){
+    for (long i = 0; i<n; i++){
         zähler++;
     }
     return NULL;
 }
 
 // absichtlich ungeschützter Zugriff
-void ungeschützterZugriff(){
-    pthread_t threads[THREADS];
-    for (int i = 0; i<THREADS; i++){
+void ungeschützterZugriff(int anzahlThreads, long anzahlN){
+    zähler = 0;
+    n = anzahlN;
+
+    pthread_t threads[anzahlThreads];
+    for (int i = 0; i<anzahlThreads; i++){
         pthread_create(&threads[i], NULL, workerUngeschützterZugriff, NULL);
     }
-    for (int i = 0; i<THREADS; i++){
+    for (int i = 0; i<anzahlThreads; i++){
         pthread_join(threads[i], NULL);
     }
 
-    printf("Ergebnis: %d, erwartet: %d\n", zähler, THREADS * N);
+    printf("Threads: %d, N: %ld -> Ergebnis: %d, erwartet: %ld\n",
+           anzahlThreads, anzahlN, zähler, anzahlThreads * anzahlN);
 }
 
-// mutex außerhalb der schleife
+
+// variante 2
 void* workerMutexGeschützt(void* arg){
-    for (long i = 0; i<N; i++){
+    for (long i = 0; i<n; i++){
         pthread_mutex_lock(&lock);
-        zähler++; 
+        zähler++;
         pthread_mutex_unlock(&lock);
     }
     return NULL;
 }
 
+void mutexGeschützt(int anzahlThreads, long anzahlN){
+    zähler = 0;
+    n = anzahlN;
 
-
-void mutexGeschützt(){
-    pthread_t threads[THREADS];
-    for (int i = 0; i<THREADS; i++){
+    pthread_t threads[anzahlThreads];
+    for (int i = 0; i<anzahlThreads; i++){
         pthread_create(&threads[i], NULL, workerMutexGeschützt, NULL);
     }
-    for (int i = 0; i<THREADS; i++){
+    for (int i = 0; i<anzahlThreads; i++){
         pthread_join(threads[i], NULL);
     }
-    printf("Ergebnis: %d, erwartet: %d\n", zähler, THREADS * N);
 
-};
-
-
-// variante 3
-void lokalerZähler(){
+    printf("Threads: %d, N: %ld -> Ergebnis: %d, erwartet: %ld\n",
+           anzahlThreads, anzahlN, zähler, anzahlThreads * anzahlN);
 }
 
 
+// variante 3
+void* workerLokalerZähler(void* arg){
+    int lokaler_zähler = 0;
+    for (long i = 0; i<n; i++){
+        lokaler_zähler++;
+    }
+
+    pthread_mutex_lock(&lock);
+    zähler += lokaler_zähler;   // sichere Zusammenführung
+    pthread_mutex_unlock(&lock);
+
+    return NULL;
+}
+
+void lokalerZähler(int anzahlThreads, long anzahlN){
+    zähler = 0;
+    n = anzahlN;
+
+    pthread_t threads[anzahlThreads];
+    for (int i = 0; i<anzahlThreads; i++){
+        pthread_create(&threads[i], NULL, workerLokalerZähler, NULL);
+    }
+    for (int i = 0; i<anzahlThreads; i++){
+        pthread_join(threads[i], NULL);
+    }
+
+    printf("Threads: %d, N: %ld -> Ergebnis: %d, erwartet: %ld\n",
+           anzahlThreads, anzahlN, zähler, anzahlThreads * anzahlN);
+}
+
 
 int main(){
-    clock_t start = clock();
-    mutexGeschützt();
-    clock_t end = clock();
-    double sekunden = (double) (end-start) / CLOCKS_PER_SEC;
-    printf("CPU-Zeit: %fs\n", sekunden);
+    int threadWerte[] = {1, 2, 4, 8};
+    long nWerte[] = {1000, 10000, 100000};
+
+    printf("Variante 1: ungeschützt\n");
+    for (int t = 0; t<4; t++){
+        for (int k = 0; k<3; k++){
+            ungeschützterZugriff(threadWerte[t], nWerte[k]);
+        }
+    }
+
+    printf("\nVariante 2: Mutex\n");
+    for (int t = 0; t<4; t++){
+        for (int k = 0; k<3; k++){
+            mutexGeschützt(threadWerte[t], nWerte[k]);
+        }
+    }
+
+    printf("\nVariante 3: lokaler Zähler\n");
+    for (int t = 0; t<4; t++){
+        for (int k = 0; k<3; k++){
+            lokalerZähler(threadWerte[t], nWerte[k]);
+        }
+    }
+
     return 0;
 }
