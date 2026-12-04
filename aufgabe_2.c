@@ -1,8 +1,9 @@
 #include <stdio.h>
 #include <stdbool.h>
+#include <pthread.h>
 
 /* FIFO-Puffer
-FIFO-Puffer mit konfigurierbarer Kapazität für mehrere Produzenten und Konsumenten. 
+FIFO-Puffer mit konfigurierbarer Kapazität für mehrere Produzenten und Konsumenten.
 Mit Mutex und Bedinungsvariablen
 Bei vollem Puffer warten Produzenten, bei leerem Puffer warten Konsumenten
 
@@ -15,55 +16,69 @@ Prüfen, dass jedes erzeugte Element genau einmal entnommen wurde
 Testen Sie Kapazität eins und unterschiedliche Kombis von Produzenten und Konsumenten
 */
 
-#include <stdio.h>
-#include <stdbool.h>
-
 #define RB_SIZE 4
+pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
 typedef struct {
     int data[RB_SIZE];
     int head;   // nächste Schreibposition
     int tail;   // nächste Leseposition
     int count;  // aktuelle Anzahl Elemente
+    bool closed;
 } RingBuffer;
+
+typedef struct {
+    RingBuffer *rb;
+    int *werte;
+    int anzahl;
+} ProdArgs;
+
+typedef struct {
+    RingBuffer *rb;
+    int id;
+} ConsArgs;
 
 // initialisieren
 void rb_init(RingBuffer *rb){
     rb->head = 0;
     rb->tail = 0;
     rb->count = 0;
+    rb->closed = false;
+    for (int i = 0; i < RB_SIZE; i++){
+        rb->data[i] = 0;
+    }
 }
 
 // element hinzufügen
-void* rb_push(RingBuffer *rb, int value){
+bool rb_push(RingBuffer *rb, int value){
+    pthread_mutex_lock(&lock);
     if (rb->count == RB_SIZE){
-        printf("Speicher voll");
+        pthread_mutex_unlock(&lock);
         return false;
     } else {
          // Element ablegen und Größe anpassen
         rb->data[rb->head] = value;
         rb->count += 1;
-        
         // Head verschieben
         if (rb->head == RB_SIZE-1) {
             rb->head = 0;
         } else {
             rb->head += 1;
         }
-        
     }
-    return 0;
+    pthread_mutex_unlock(&lock);
+    return true;
 }
 
 // element entfernen
-void* rb_pop(RingBuffer *rb){
+bool rb_pop(RingBuffer *rb){
+    pthread_mutex_lock(&lock);
     // überprüfe ob elemente vorhanden und gebe es aus
     if (rb->count == 0){
-        printf("Speicher ist leer");
-        return 0;
+        pthread_mutex_unlock(&lock);
+        return false;
     } else {
         printf("Gelesen: %d\n", rb->data[rb->tail]);
-        
         // lese und entferne objekt
         rb->data[rb->tail] = 0;
         rb->count -= 1;
@@ -74,34 +89,74 @@ void* rb_pop(RingBuffer *rb){
         } else {
             rb->tail += 1;
         }
-        return 0;
+        pthread_mutex_unlock(&lock);
+        return true;
     }
 
 }
 
-void* rb_read(RingBuffer rb){
-    printf("head=%d, tail=%d, count=%d\n", rb.head, rb.tail, rb.count);
-    for (int i = 0; i < RB_SIZE; i++){
-        printf("%d\n", rb.data[i]);
-    }
-    return 0;
+// puffer schließen
+void rb_close(RingBuffer *rb){
+    pthread_mutex_lock(&lock);
+    rb->closed = true;
+    pthread_mutex_unlock(&lock);
+}
 
+// geschlossen und leer?
+bool rb_finished(RingBuffer *rb){
+    pthread_mutex_lock(&lock);
+    bool fertig = rb->closed && rb->count == 0;
+    pthread_mutex_unlock(&lock);
+    return fertig;
+}
+
+void rb_read(RingBuffer *rb){
+    pthread_mutex_lock(&lock);
+    printf("head=%d, tail=%d, count=%d\n", rb->head, rb->tail, rb->count);
+    for (int i = 0; i < RB_SIZE; i++){
+        printf("%d\n", rb->data[i]);
+    }
+    pthread_mutex_unlock(&lock);
+}
+
+
+void *produzent(void *arg){
+    ProdArgs *a = arg;
+    for (int i = 0; i < a->anzahl; i++){
+        while (!rb_push(a->rb, a->werte[i])) {
+            // Puffer voll: erneut versuchen
+        }
+        rb_read(a->rb);
+    }
+    return NULL;
+}
+
+void *konsument(void *arg){
+    ConsArgs *a = arg;
+    while (!rb_finished(a->rb)) {
+        rb_pop(a->rb);
+    }
+    return NULL;
 }
 
 int main(void) {
     RingBuffer rb;
     rb_init(&rb);
-    for (int i=1; i<5; i++){
-        rb_push(&rb, i);
-        rb_read(rb);
 
-    }
-    rb_pop(&rb);
-    rb_read(rb);
-    rb_pop(&rb);
-    rb_read(rb);
-    rb_push(&rb, 5);
-    rb_read(rb);
+    // Starte 1 Produzenten, erzeuge je 3 Elemente
+    int prod[] = {2, 4, 6};
+    ProdArgs args = { &rb, prod, 3 };
+    pthread_t threadProd;
+    pthread_create(&threadProd, NULL, produzent, &args);
+
+    // Starte 1 Konsument
+    ConsArgs cargs = { &rb, 0 };
+    pthread_t threadKons;
+    pthread_create(&threadKons, NULL, konsument, &cargs);
+
+    pthread_join(threadProd, NULL);
+    rb_close(&rb);
+    pthread_join(threadKons, NULL);
 
     return 0;
 }
