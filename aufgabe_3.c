@@ -29,16 +29,17 @@ Account accounts[NUM_ACCOUNTS];
 
 void transfer(int from, int to, long amount) {
     pthread_mutex_lock(&accounts[from].lock);
-    pthread_mutex_lock(&accounts[to].lock);
     if (accounts[from].balance >= amount){
         accounts[from].balance -= amount;
-        accounts[to].balance   += amount; 
+        pthread_mutex_unlock(&accounts[from].lock);
+        
+        pthread_mutex_lock(&accounts[to].lock);
+        accounts[to].balance += amount;
+        pthread_mutex_unlock(&accounts[to].lock);
     } else {
         printf("Guthaben nicht ausreichend\n");
+        pthread_mutex_unlock(&accounts[from].lock);
     }
-
-    pthread_mutex_unlock(&accounts[from].lock);
-    pthread_mutex_unlock(&accounts[to].lock);
 }
 
 void *worker(void *arg){
