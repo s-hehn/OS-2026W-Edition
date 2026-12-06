@@ -11,16 +11,60 @@ innere zeilen auf threads aufteilen, feste konfigurierbare anzahl von iteratione
 #include <stdio.h>
 #include <stdlib.h>
 #include <pthread.h>
+#include <math.h>
+
 
 #define ROWS        6
 #define COLS        6
+#define IDX(r, c) ((r) * COLS + (c))
+
 #define ITERATIONEN 100000
 #define NUM_THREADS 10
 
-#define IDX(r, c) ((r) * COLS + (c))
+#define TOLERANZ    1e-9
 
 double *src;   // wird gelesen
 double *dst;   // wird beschrieben
+
+typedef struct {
+    pthread_mutex_t lock;
+    pthread_cond_t  cond;
+    int count;
+    int n;
+    int runde;
+} Barrier;
+
+Barrier barrier;
+
+void barrier_init(Barrier *b, int n) {
+    pthread_mutex_init(&b->lock, NULL);
+    pthread_cond_init(&b->cond, NULL);
+    b->count = 0;
+    b->n = n;
+    b->runde = 0;
+}
+
+void barrier_destroy(Barrier *b) {
+    pthread_cond_destroy(&b->cond);
+    pthread_mutex_destroy(&b->lock);
+}
+
+void barrier_wait(Barrier *b) {
+    pthread_mutex_lock(&b->lock);
+    int meine_runde = b->runde;
+    b->count++;
+    if (b->count == b->n) {
+        b->count = 0;
+        b->runde++;
+        pthread_cond_broadcast(&b->cond);
+    } else {
+        while (b->runde == meine_runde) {
+            pthread_cond_wait(&b->cond, &b->lock);
+        }
+    }
+    pthread_mutex_unlock(&b->lock);
+}
+
 
 void init_grid(double *g) {
     for (int r = 0; r < ROWS; r++) {
@@ -69,15 +113,29 @@ void iteration_nicht_sequentiell(const double *src, double *dst, int r_start, in
 void *worker(void *arg) {
     int id = *(int *)arg;
 
-    // innere Zeilen 1 .. ROWS-2 auf die Threads verteilen
     int innere = ROWS - 2;
     int basis  = innere / NUM_THREADS;
     int rest   = innere % NUM_THREADS;
-
     int r_start = 1 + id * basis + (id < rest ? id : rest);
     int r_end   = r_start + basis + (id < rest ? 1 : 0);
 
-    iteration_nicht_sequentiell(src, dst, r_start, r_end);
+    for (int k = 0; k < ITERATIONEN; k++) {
+        // 1. eigenen bereich berechnen (ggf. leer)
+        iteration_nicht_sequentiell(src, dst, r_start, r_end);
+
+        // 2. erste Barriere: alle sind mit Rechnen fertig
+        barrier_wait(&barrier);
+
+        // 3. ein festgelegter Thread tauscht die Puffer
+        if (id == 0) {
+            double *tmp = src;
+            src = dst;
+            dst = tmp;
+        }
+
+        // 4. zweite Barriere: Tausch ist erledigt, nächste Iteration darf starten
+        barrier_wait(&barrier);
+    }
     return NULL;
 }
 
@@ -101,6 +159,17 @@ void cleanup_program(void) {
     dst = NULL;
 }
 
+// gibt 1 zurück, wenn alle Zellen innerhalb der Toleranz übereinstimmen
+int vergleiche(const double *a, const double *b) {
+    double max_diff = 0.0;
+    for (int i = 0; i < ROWS * COLS; i++) {
+        double diff = fabs(a[i] - b[i]);
+        if (diff > max_diff) max_diff = diff;
+    }
+    printf("Maximale Abweichung: %g (Toleranz %g)\n", max_diff, TOLERANZ);
+    return max_diff <= TOLERANZ;
+}
+
 
 int main(void) {
     pthread_t threads[NUM_THREADS];
@@ -108,22 +177,23 @@ int main(void) {
 
     // parallele Lösung
     init_program();
-    for (int k = 0; k < ITERATIONEN; k++) {
-        for (int i = 0; i < NUM_THREADS; i++) {
-            ids[i] = i;
-            pthread_create(&threads[i], NULL, worker, &ids[i]);
-        }
-        for (int i = 0; i < NUM_THREADS; i++) {
-            pthread_join(threads[i], NULL);   // wartet, bis alle fertig sind
-        }
+    barrier_init(&barrier, NUM_THREADS);
 
-        double *tmp = src;   // Puffer tauschen
-        src = dst;
-        dst = tmp;
+    for (int i = 0; i < NUM_THREADS; i++) {
+        ids[i] = i;
+        pthread_create(&threads[i], NULL, worker, &ids[i]);
+    }
+    for (int i = 0; i < NUM_THREADS; i++) {
+        pthread_join(threads[i], NULL);
     }
 
     printf("parallele lösung:\n");
     print_grid(src);
+    double *par_ergebnis = malloc(ROWS * COLS * sizeof(double));
+    for (int i = 0; i < ROWS * COLS; i++) {
+        par_ergebnis[i] = src[i];
+    }
+    barrier_destroy(&barrier);
     cleanup_program();
 
     // sequentielle lösung
@@ -136,6 +206,15 @@ int main(void) {
     }
     printf("sequentielle lösung:\n");
     print_grid(src);
+
+
+    if (vergleiche(par_ergebnis, src)) {
+        printf("Vergleich OK\n");
+    } else {
+        printf("Vergleich FEHLGESCHLAGEN\n");
+    }
+    free(par_ergebnis);
+    cleanup_program();
     cleanup_program();
 
     return 0;
