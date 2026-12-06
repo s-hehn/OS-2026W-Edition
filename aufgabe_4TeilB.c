@@ -224,8 +224,7 @@ int main(void) {
     printf("Gitter %dx%d, %d Threads, %d Iterationen\n", ROWS, COLS, NUM_THREADS, ITERATIONEN);
     printf("sequenziell: %.4f s\n", t_seq);
     printf("parallel:    %.4f s\n", t_par);
-    printf("Speedup:     %.2f\n", t_seq / t_par);
-
+    printf("Speedup:     %.4g\n", t_seq / t_par);
 
     if (vergleiche(par_ergebnis, src)) {
         printf("Vergleich OK\n");
