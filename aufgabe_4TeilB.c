@@ -12,6 +12,7 @@ innere zeilen auf threads aufteilen, feste konfigurierbare anzahl von iteratione
 #include <stdlib.h>
 #include <pthread.h>
 #include <math.h>
+#include <time.h>
 
 
 #define ROWS        6
@@ -25,6 +26,13 @@ innere zeilen auf threads aufteilen, feste konfigurierbare anzahl von iteratione
 
 double *src;   // wird gelesen
 double *dst;   // wird beschrieben
+
+// aktuelle zeit in sek
+double jetzt(void){
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec / 1e9;
+}
 
 typedef struct {
     pthread_mutex_t lock;
@@ -179,6 +187,7 @@ int main(void) {
     init_program();
     barrier_init(&barrier, NUM_THREADS);
 
+    double t_start = jetzt();
     for (int i = 0; i < NUM_THREADS; i++) {
         ids[i] = i;
         pthread_create(&threads[i], NULL, worker, &ids[i]);
@@ -186,6 +195,7 @@ int main(void) {
     for (int i = 0; i < NUM_THREADS; i++) {
         pthread_join(threads[i], NULL);
     }
+    double t_par = jetzt() - t_start;
 
     printf("parallele lösung:\n");
     print_grid(src);
@@ -198,14 +208,23 @@ int main(void) {
 
     // sequentielle lösung
     init_program();
+
+    t_start = jetzt();
     for (int k = 0; k < ITERATIONEN; k++) {
         seq_iteration(src, dst);   // alle inneren Zeilen
         double *tmp = src;                  // Puffer tauschen
         src = dst;
         dst = tmp;
     }
+    double t_seq = jetzt() - t_start;
+    
     printf("sequentielle lösung:\n");
     print_grid(src);
+
+    printf("Gitter %dx%d, %d Threads, %d Iterationen\n", ROWS, COLS, NUM_THREADS, ITERATIONEN);
+    printf("sequenziell: %.4f s\n", t_seq);
+    printf("parallel:    %.4f s\n", t_par);
+    printf("Speedup:     %.2f\n", t_seq / t_par);
 
 
     if (vergleiche(par_ergebnis, src)) {
