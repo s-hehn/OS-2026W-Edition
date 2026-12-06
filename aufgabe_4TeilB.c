@@ -2,7 +2,7 @@
 parallele gitterberchnung
 
 berechne innere Zelle auf bases des mittelwerts ihrer direkten nachbarn
-rand ist konstant, zwei uffer
+rand ist konstant, zwei puffer
 
 innere zeilen auf threads aufteilen, feste konfigurierbare anzahl von iterationen
 
@@ -13,14 +13,15 @@ innere zeilen auf threads aufteilen, feste konfigurierbare anzahl von iteratione
 #include <pthread.h>
 #include <math.h>
 #include <time.h>
+#include <string.h>
 
 
-#define ROWS        6
-#define COLS        6
+// werden pro Testlauf gesetzt
+int ROWS;
+int COLS;
+int ITERATIONEN;
+int NUM_THREADS;
 #define IDX(r, c) ((r) * COLS + (c))
-
-#define ITERATIONEN 100000
-#define NUM_THREADS 10
 
 #define TOLERANZ    1e-9
 
@@ -179,7 +180,13 @@ int vergleiche(const double *a, const double *b) {
 }
 
 
-int main(void) {
+// führt einen Testlauf mit den angegebenen Parametern durch
+void testlauf(int rows, int cols, int iterationen, int num_threads) {
+    ROWS = rows;
+    COLS = cols;
+    ITERATIONEN = iterationen;
+    NUM_THREADS = num_threads;
+
     pthread_t threads[NUM_THREADS];
     int ids[NUM_THREADS];
 
@@ -190,16 +197,27 @@ int main(void) {
     double t_start = jetzt();
     for (int i = 0; i < NUM_THREADS; i++) {
         ids[i] = i;
-        pthread_create(&threads[i], NULL, worker, &ids[i]);
+        int rc = pthread_create(&threads[i], NULL, worker, &ids[i]);
+        if (rc != 0) {
+            fprintf(stderr, "pthread_create fehlgeschlagen: %s\n", strerror(rc));
+            exit(1);
+        }
     }
     for (int i = 0; i < NUM_THREADS; i++) {
         pthread_join(threads[i], NULL);
     }
     double t_par = jetzt() - t_start;
 
-    printf("parallele lösung:\n");
-    print_grid(src);
+    // Gitter nur bei kleinen Größen ausgeben
+    if (ROWS <= 8) {
+        printf("parallele lösung:\n");
+        print_grid(src);
+    }
     double *par_ergebnis = malloc(ROWS * COLS * sizeof(double));
+    if (par_ergebnis == NULL) {
+        fprintf(stderr, "Speicher konnte nicht reserviert werden\n");
+        exit(1);
+    }
     for (int i = 0; i < ROWS * COLS; i++) {
         par_ergebnis[i] = src[i];
     }
@@ -217,9 +235,11 @@ int main(void) {
         dst = tmp;
     }
     double t_seq = jetzt() - t_start;
-    
-    printf("sequentielle lösung:\n");
-    print_grid(src);
+
+    if (ROWS <= 8) {
+        printf("sequentielle lösung:\n");
+        print_grid(src);
+    }
 
     printf("Gitter %dx%d, %d Threads, %d Iterationen\n", ROWS, COLS, NUM_THREADS, ITERATIONEN);
     printf("sequenziell: %.4f s\n", t_seq);
@@ -227,13 +247,30 @@ int main(void) {
     printf("Speedup:     %.4g\n", t_seq / t_par);
 
     if (vergleiche(par_ergebnis, src)) {
-        printf("Vergleich OK\n");
+        printf("Vergleich OK\n\n");
     } else {
-        printf("Vergleich FEHLGESCHLAGEN\n");
+        printf("Vergleich FEHLGESCHLAGEN\n\n");
     }
     free(par_ergebnis);
     cleanup_program();
-    cleanup_program();
+}
 
+
+int main(void) {
+    // {Zeilen, Spalten, Iterationen, Threads}
+    int tests[][4] = {
+        {   6,    6, 100000, 10},
+        { 100,  100,  10000,  1},
+        { 100,  100,  10000,  4},
+        { 100,  100,  10000,  8},
+        {1000, 1000,    200,  1},
+        {1000, 1000,    200,  4},
+        {1000, 1000,    200,  8},
+    };
+    int anzahl_tests = sizeof(tests) / sizeof(tests[0]);
+
+    for (int i = 0; i < anzahl_tests; i++) {
+        testlauf(tests[i][0], tests[i][1], tests[i][2], tests[i][3]);
+    }
     return 0;
 }
