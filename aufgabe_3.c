@@ -48,20 +48,16 @@ void transfer(int from, int to, long amount) {
     pthread_mutex_unlock(&accounts[second].lock);
 }
 
-// transfer mit deadlock
+// transfer mit deadlock: sperrt from und hält es, während es auf to wartet
 void deadlockTransfer(int from, int to, long amount) {
     pthread_mutex_lock(&accounts[from].lock);
+    pthread_mutex_lock(&accounts[to].lock);
     if (accounts[from].balance >= amount){
         accounts[from].balance -= amount;
-        pthread_mutex_unlock(&accounts[from].lock);
-        
-        pthread_mutex_lock(&accounts[to].lock);
         accounts[to].balance += amount;
-        pthread_mutex_unlock(&accounts[to].lock);
-    } else {
-        printf("Guthaben nicht ausreichend\n");
-        pthread_mutex_unlock(&accounts[from].lock);
     }
+    pthread_mutex_unlock(&accounts[to].lock);
+    pthread_mutex_unlock(&accounts[from].lock);
 }
 
 void *worker(void *arg){
