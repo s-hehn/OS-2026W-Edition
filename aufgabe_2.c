@@ -3,32 +3,15 @@
 #include <pthread.h>
 #include <stdlib.h>
 
-/* FIFO-Puffer
-FIFO-Puffer mit konfigurierbarer Kapazität für mehrere Produzenten und Konsumenten.
-Mit Mutex und Bedinungsvariablen
-Bei vollem Puffer warten Produzenten, bei leerem Puffer warten Konsumenten
-
-Wenn alle Produzenten beendet sind, wird der Puffer geshlossen
-Verbleibende Elemente werden noch entnommen, anschließend müssen alle Konsumenten terminieren
-Festlegung, wie sich ein Einfügeversuch nach dem Schließen verhält
-
-Eindeutige Elementkennungen
-Prüfen, dass jedes erzeugte Element genau einmal entnommen wurde
-Testen Sie Kapazität eins und unterschiedliche Kombis von Produzenten und Konsumenten
-*/
-
 /* Ausgabeformat
-[Produzent]   legt ab:  K<kennung>=<wert>   -> ein Element wurde eingefügt
-[Konsument n] entnimmt: K<kennung>=<wert>   -> Konsument n hat ein Element entnommen
+[Produzent p] legt ab:  K<kennung>=<wert>   -> Produzent p hat ein Element eingefügt
+[Konsument k] entnimmt: K<kennung>=<wert>   -> Konsument k hat ein Element entnommen
               Puffer: [ K0=2 | ---- ]       -> Inhalt aller Plätze danach, ---- = leer
                        H/T                  -> H = head (nächste Schreibposition)
                                                T = tail (nächste Leseposition)
 */
 
-#define ANZAHL_ELEMENTE 3
 #define LEER -1   // Kennung für einen freien Platz
-int gesehen[ANZAHL_ELEMENTE] = {0};
-pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
 typedef struct {
     int kennung;
@@ -42,12 +25,17 @@ typedef struct {
     int tail;   // nächste Leseposition
     int count;  // aktuelle Anzahl Elemente
     bool closed;
+    pthread_mutex_t lock;
+    pthread_cond_t nicht_voll;   // Signal an Produzenten
+    pthread_cond_t nicht_leer;   // Signal an Konsumenten
+    int *gesehen;                // gesehen[kennung] = wie oft entnommen
+    bool ausfuehrlich;           // Pufferzustand bei jeder Aktion ausgeben?
 } RingBuffer;
 
 typedef struct {
     RingBuffer *rb;
-    Element *werte;
-    int anzahl;
+    int id;
+    int anzahl;   // Elemente pro Produzent
 } ProdArgs;
 
 typedef struct {
@@ -56,7 +44,7 @@ typedef struct {
 } ConsArgs;
 
 // initialisieren
-void rb_init(RingBuffer *rb, int kapazitaet){
+void rb_init(RingBuffer *rb, int kapazitaet, int anzahl_elemente){
     rb->kapazitaet = kapazitaet;
     rb->data = malloc(kapazitaet * sizeof(Element));
     rb->head = 0;
@@ -67,11 +55,20 @@ void rb_init(RingBuffer *rb, int kapazitaet){
         rb->data[i].kennung = LEER;
         rb->data[i].wert = 0;
     }
+    pthread_mutex_init(&rb->lock, NULL);
+    pthread_cond_init(&rb->nicht_voll, NULL);
+    pthread_cond_init(&rb->nicht_leer, NULL);
+    rb->gesehen = calloc(anzahl_elemente, sizeof(int));
+    rb->ausfuehrlich = (anzahl_elemente <= 20);   // bei vielen Elementen nur Zusammenfassung
 }
 
 // speicher freigeben
 void rb_free(RingBuffer *rb){
     free(rb->data);
+    free(rb->gesehen);
+    pthread_mutex_destroy(&rb->lock);
+    pthread_cond_destroy(&rb->nicht_voll);
+    pthread_cond_destroy(&rb->nicht_leer);
 }
 
 // Pufferzustand ausgeben (Aufrufer muss lock halten)
@@ -100,124 +97,192 @@ void rb_print(RingBuffer *rb){
 }
 
 // element hinzufügen
-bool rb_push(RingBuffer *rb, Element value){
-    pthread_mutex_lock(&lock);
-    if (rb->count == rb->kapazitaet){
-        pthread_mutex_unlock(&lock);
+// blockiert, solange der Puffer voll ist
+// Festlegung: nach dem Schließen wird nichts mehr eingefügt -> Rückgabe false
+bool rb_push(RingBuffer *rb, Element value, int prod_id){
+    pthread_mutex_lock(&rb->lock);
+    while (rb->count == rb->kapazitaet && !rb->closed){
+        pthread_cond_wait(&rb->nicht_voll, &rb->lock);
+    }
+    if (rb->closed){
+        pthread_mutex_unlock(&rb->lock);
         return false;
+    }
+
+    // Element ablegen und Größe anpassen
+    rb->data[rb->head] = value;
+    rb->count += 1;
+    // Head verschieben
+    if (rb->head == rb->kapazitaet-1) {
+        rb->head = 0;
     } else {
-         // Element ablegen und Größe anpassen
-        rb->data[rb->head] = value;
-        rb->count += 1;
-        // Head verschieben
-        if (rb->head == rb->kapazitaet-1) {
-            rb->head = 0;
-        } else {
-            rb->head += 1;
-        }
-        printf("[Produzent]   legt ab:  K%d=%d\n", value.kennung, value.wert);
+        rb->head += 1;
+    }
+    if (rb->ausfuehrlich){
+        printf("[Produzent %d] legt ab:  K%d=%d\n", prod_id, value.kennung, value.wert);
         rb_print(rb);
     }
-    pthread_mutex_unlock(&lock);
+
+    pthread_cond_signal(&rb->nicht_leer);
+    pthread_mutex_unlock(&rb->lock);
     return true;
 }
 
 // element entfernen
-bool rb_pop(RingBuffer *rb, int id){
-    pthread_mutex_lock(&lock);
-    // überprüfe ob elemente vorhanden und gebe es aus
-    if (rb->count == 0){
-        pthread_mutex_unlock(&lock);
+// blockiert, solange der Puffer leer und nicht geschlossen ist
+// Rückgabe false: Puffer geschlossen und leer -> Konsument soll terminieren
+bool rb_pop(RingBuffer *rb, int kons_id){
+    pthread_mutex_lock(&rb->lock);
+    while (rb->count == 0 && !rb->closed){
+        pthread_cond_wait(&rb->nicht_leer, &rb->lock);
+    }
+    if (rb->count == 0){   // hier gilt: geschlossen und leer
+        pthread_mutex_unlock(&rb->lock);
         return false;
-    } else {
-        Element e = rb->data[rb->tail];
-        // lese und entferne objekt
-        rb->data[rb->tail].kennung = LEER;
-        rb->data[rb->tail].wert = 0;
-        rb->count -= 1;
-
-        // verschiebe tail
-        if (rb->tail == rb->kapazitaet-1) {
-            rb->tail = 0;
-        } else {
-            rb->tail += 1;
-        }
-        // Objekt als gesehen deklarieren
-
-        printf("[Konsument %d] entnimmt: K%d=%d\n", id, e.kennung, e.wert);
-        rb_print(rb);
-
-        pthread_mutex_unlock(&lock);
-        return true;
     }
 
+    Element e = rb->data[rb->tail];
+    // lese und entferne objekt
+    rb->data[rb->tail].kennung = LEER;
+    rb->data[rb->tail].wert = 0;
+    rb->count -= 1;
+
+    // verschiebe tail
+    if (rb->tail == rb->kapazitaet-1) {
+        rb->tail = 0;
+    } else {
+        rb->tail += 1;
+    }
+    // Objekt als gesehen deklarieren
+    rb->gesehen[e.kennung] += 1;
+
+    if (rb->ausfuehrlich){
+        printf("[Konsument %d] entnimmt: K%d=%d\n", kons_id, e.kennung, e.wert);
+        rb_print(rb);
+    }
+
+    pthread_cond_signal(&rb->nicht_voll);
+    pthread_mutex_unlock(&rb->lock);
+    return true;
 }
 
-// puffer schließen
+// puffer schließen und alle wartenden Threads wecken
 void rb_close(RingBuffer *rb){
-    pthread_mutex_lock(&lock);
+    pthread_mutex_lock(&rb->lock);
     rb->closed = true;
     printf("[main]        Puffer geschlossen\n");
-    pthread_mutex_unlock(&lock);
-}
-
-// geschlossen und leer?
-bool rb_finished(RingBuffer *rb){
-    pthread_mutex_lock(&lock);
-    bool fertig = rb->closed && rb->count == 0;
-    pthread_mutex_unlock(&lock);
-    return fertig;
+    pthread_cond_broadcast(&rb->nicht_leer);
+    pthread_cond_broadcast(&rb->nicht_voll);
+    pthread_mutex_unlock(&rb->lock);
 }
 
 
 void *produzent(void *arg){
     ProdArgs *a = arg;
     for (int i = 0; i < a->anzahl; i++){
-        while (!rb_push(a->rb, a->werte[i])) {
-            // Puffer voll: erneut versuchen
-            rb_push(a->rb, a->werte[i]);
-        }
+        // eindeutige Kennung: Produzent p erzeugt p*M ... p*M + M-1
+        Element e;
+        e.kennung = a->id * a->anzahl + i;
+        e.wert = e.kennung * 2;
+        rb_push(a->rb, e, a->id);
     }
     return NULL;
 }
 
 void *konsument(void *arg){
     ConsArgs *a = arg;
-    while (!rb_finished(a->rb)) {
-        rb_pop(a->rb, a->id);
+    while (rb_pop(a->rb, a->id)) {
+        // weiter entnehmen, bis Puffer geschlossen und leer
     }
     return NULL;
 }
 
-void testlauf(int kapazitaet){
-    printf("\n========== Testlauf: Kapazität %d ==========\n", kapazitaet);
+// prüft, ob jedes Element genau einmal entnommen wurde
+bool pruefe_genau_einmal(RingBuffer *rb, int anzahl_elemente){
+    bool ok = true;
+    for (int k = 0; k < anzahl_elemente; k++){
+        if (rb->gesehen[k] != 1){
+            printf("FEHLER: K%d wurde %d-mal entnommen\n", k, rb->gesehen[k]);
+            ok = false;
+        }
+    }
+    return ok;
+}
 
+bool testlauf(int kapazitaet, int anzahl_prod, int anzahl_kons, int elemente_pro_prod){
+    printf("\n===== Testlauf: Kapazität %d, %d Produzent(en), %d Konsument(en), %d Element(e) pro Produzent =====\n",
+           kapazitaet, anzahl_prod, anzahl_kons, elemente_pro_prod);
+
+    int anzahl_elemente = anzahl_prod * elemente_pro_prod;
     RingBuffer rb;
-    rb_init(&rb, kapazitaet);
+    rb_init(&rb, kapazitaet, anzahl_elemente);
 
-    // Starte 1 Produzenten, erzeuge je 3 Elemente
-    // kennung:wert paar
-    Element prod[] = {{0, 2}, {1, 4}, {2, 6}};
-    ProdArgs args = { &rb, prod, 3 };
-    pthread_t threadProd;
-    pthread_create(&threadProd, NULL, produzent, &args);
+    pthread_t prod_threads[anzahl_prod];
+    pthread_t kons_threads[anzahl_kons];
+    ProdArgs pargs[anzahl_prod];
+    ConsArgs cargs[anzahl_kons];
 
-    // Starte 1 Konsument
-    ConsArgs cargs = { &rb, 0 };
-    pthread_t threadKons;
-    pthread_create(&threadKons, NULL, konsument, &cargs);
+    for (int i = 0; i < anzahl_kons; i++){
+        cargs[i] = (ConsArgs){ &rb, i };
+        pthread_create(&kons_threads[i], NULL, konsument, &cargs[i]);
+    }
+    for (int i = 0; i < anzahl_prod; i++){
+        pargs[i] = (ProdArgs){ &rb, i, elemente_pro_prod };
+        pthread_create(&prod_threads[i], NULL, produzent, &pargs[i]);
+    }
 
-    pthread_join(threadProd, NULL);
+    // erst wenn alle Produzenten fertig sind, wird geschlossen
+    for (int i = 0; i < anzahl_prod; i++){
+        pthread_join(prod_threads[i], NULL);
+    }
     rb_close(&rb);
-    pthread_join(threadKons, NULL);
+
+    // Einfügeversuch nach dem Schließen
+    Element spaet = { -1, -1 };
+    bool eingefuegt = rb_push(&rb, spaet, -1);
+    printf("[main]        Einfügen nach Schließen: %s\n",
+           eingefuegt ? "angenommen" : "abgelehnt");
+
+    for (int i = 0; i < anzahl_kons; i++){
+        pthread_join(kons_threads[i], NULL);
+    }
+
+    bool ok = pruefe_genau_einmal(&rb, anzahl_elemente) && !eingefuegt;
+    printf("Ergebnis: %s (%d Elemente erzeugt)\n",
+           ok ? "OK, jedes Element genau einmal entnommen" : "FEHLER", anzahl_elemente);
 
     rb_free(&rb);
+    return ok;
 }
 
 int main(void) {
-    int kapazitaeten[] = {1, 2, 4};
-    for (int i = 0; i < 3; i++){
-        testlauf(kapazitaeten[i]);
+    // {Kapazität, Produzenten, Konsumenten, Elemente pro Produzent}
+    int tests[][4] = {
+        // Kapazität 1
+        {1, 1, 1,    3},
+        {1, 2, 2,    3},
+        {1, 4, 1,    2},
+        {1, 1, 4,    4},
+        {1, 4, 4, 1000},
+        // weitere Kapazitäten
+        {2, 2, 2,    3},
+        {3, 2, 3,    5},
+        {4, 1, 1,    3},
+        {4, 3, 2,    3},
+        {8, 8, 2,  500},
+        {16, 2, 8, 2000},
+        // Randfälle
+        {4, 2, 2,    0},   // keine Elemente
+        {10, 1, 1,   5},   // Kapazität größer als Elementanzahl
+    };
+    int anzahl_tests = sizeof(tests) / sizeof(tests[0]);
+
+    int bestanden = 0;
+    for (int i = 0; i < anzahl_tests; i++){
+        if (testlauf(tests[i][0], tests[i][1], tests[i][2], tests[i][3])){
+            bestanden++;
+        }
     }
+    printf("\n===== %d von %d Testläufen bestanden =====\n", bestanden, anzahl_tests);
     return 0;
 }
