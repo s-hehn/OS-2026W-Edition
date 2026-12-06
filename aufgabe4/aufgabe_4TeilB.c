@@ -2,7 +2,7 @@
 parallele gitterberchnung
 
 berechne innere Zelle auf bases des mittelwerts ihrer direkten nachbarn
-rand ist konstant, zwei puffer
+rand ist konstant, zwei uffer
 
 innere zeilen auf threads aufteilen, feste konfigurierbare anzahl von iterationen
 
@@ -14,6 +14,7 @@ innere zeilen auf threads aufteilen, feste konfigurierbare anzahl von iteratione
 #include <math.h>
 #include <time.h>
 #include <string.h>
+#include <stdarg.h>
 
 
 // werden pro Testlauf gesetzt
@@ -24,6 +25,21 @@ int NUM_THREADS;
 #define IDX(r, c) ((r) * COLS + (c))
 
 #define TOLERANZ    1e-9
+
+FILE *ausgabe;   // Datei, in die die Ergebnisse zusätzlich geschrieben werden
+
+// schreibt gleichzeitig auf die Konsole und in die Ergebnisdatei
+void ausgeben(const char *format, ...){
+    va_list args;
+
+    va_start(args, format);
+    vprintf(format, args);
+    va_end(args);
+
+    va_start(args, format);
+    vfprintf(ausgabe, format, args);
+    va_end(args);
+}
 
 double *src;   // wird gelesen
 double *dst;   // wird beschrieben
@@ -86,11 +102,11 @@ void init_grid(double *g) {
 void print_grid(double *g) {
     for (int r = 0; r < ROWS; r++) {
         for (int c = 0; c < COLS; c++) {
-            printf("%7.2f ", g[IDX(r, c)]);
+            ausgeben("%7.2f ", g[IDX(r, c)]);
         }
-        printf("\n");
+        ausgeben("\n");
     }
-    printf("\n");
+    ausgeben("\n");
 }
 
 // sequenzielle lösung
@@ -175,7 +191,7 @@ int vergleiche(const double *a, const double *b) {
         double diff = fabs(a[i] - b[i]);
         if (diff > max_diff) max_diff = diff;
     }
-    printf("Maximale Abweichung: %g (Toleranz %g)\n", max_diff, TOLERANZ);
+    ausgeben("Maximale Abweichung: %g (Toleranz %g)\n", max_diff, TOLERANZ);
     return max_diff <= TOLERANZ;
 }
 
@@ -210,7 +226,7 @@ void testlauf(int rows, int cols, int iterationen, int num_threads) {
 
     // Gitter nur bei kleinen Größen ausgeben
     if (ROWS <= 8) {
-        printf("parallele lösung:\n");
+        ausgeben("parallele lösung:\n");
         print_grid(src);
     }
     double *par_ergebnis = malloc(ROWS * COLS * sizeof(double));
@@ -237,19 +253,19 @@ void testlauf(int rows, int cols, int iterationen, int num_threads) {
     double t_seq = jetzt() - t_start;
 
     if (ROWS <= 8) {
-        printf("sequentielle lösung:\n");
+        ausgeben("sequentielle lösung:\n");
         print_grid(src);
     }
 
-    printf("Gitter %dx%d, %d Threads, %d Iterationen\n", ROWS, COLS, NUM_THREADS, ITERATIONEN);
-    printf("sequenziell: %.4f s\n", t_seq);
-    printf("parallel:    %.4f s\n", t_par);
-    printf("Speedup:     %.4g\n", t_seq / t_par);
+    ausgeben("Gitter %dx%d, %d Threads, %d Iterationen\n", ROWS, COLS, NUM_THREADS, ITERATIONEN);
+    ausgeben("sequenziell: %.4f s\n", t_seq);
+    ausgeben("parallel:    %.4f s\n", t_par);
+    ausgeben("Speedup:     %.4g\n", t_seq / t_par);
 
     if (vergleiche(par_ergebnis, src)) {
-        printf("Vergleich OK\n\n");
+        ausgeben("Vergleich OK\n\n");
     } else {
-        printf("Vergleich FEHLGESCHLAGEN\n\n");
+        ausgeben("Vergleich FEHLGESCHLAGEN\n\n");
     }
     free(par_ergebnis);
     cleanup_program();
@@ -257,6 +273,12 @@ void testlauf(int rows, int cols, int iterationen, int num_threads) {
 
 
 int main(void) {
+    ausgabe = fopen("TestB.txt", "w");
+    if (ausgabe == NULL){
+        perror("Ergebnisdatei konnte nicht geöffnet werden");
+        return 1;
+    }
+
     // {Zeilen, Spalten, Iterationen, Threads}
     int tests[][4] = {
         {   6,    6, 100000, 10},
@@ -272,5 +294,7 @@ int main(void) {
     for (int i = 0; i < anzahl_tests; i++) {
         testlauf(tests[i][0], tests[i][1], tests[i][2], tests[i][3]);
     }
+
+    fclose(ausgabe);
     return 0;
 }

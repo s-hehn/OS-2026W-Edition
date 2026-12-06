@@ -10,6 +10,7 @@ Summe aller Guthaben bleibt erhalten, keins darf negativ sein
 #include <stdio.h>
 #include <stdlib.h>
 #include <pthread.h>
+#include <stdarg.h>
 
 
 #define MAX_ACCOUNTS 100
@@ -29,6 +30,21 @@ typedef struct {
 
 Account accounts[MAX_ACCOUNTS];
 
+FILE *ausgabe;   // Datei, in die die Ergebnisse zusätzlich geschrieben werden
+
+// schreibt gleichzeitig auf die Konsole und in die Ergebnisdatei
+void ausgeben(const char *format, ...){
+    va_list args;
+
+    va_start(args, format);
+    vprintf(format, args);
+    va_end(args);
+
+    va_start(args, format);
+    vfprintf(ausgabe, format, args);
+    va_end(args);
+}
+
 void transfer(int from, int to, long amount) {
     
     // auswählen, welches konto immer als erstes gesperrt wird
@@ -42,7 +58,7 @@ void transfer(int from, int to, long amount) {
         accounts[from].balance -= amount;
         accounts[to].balance += amount;
     } else {
-        printf("Guthaben nicht ausreichend\n");
+        ausgeben("Guthaben nicht ausreichend\n");
     }
     pthread_mutex_unlock(&accounts[first].lock);   
     pthread_mutex_unlock(&accounts[second].lock);
@@ -78,7 +94,7 @@ void *worker(void *arg){
 
 int testlauf(int num_accounts, int num_threads, int num_transfers,
              int max_amount, long startguthaben) {
-    printf("\n===== Testlauf: %d Konten, %d Threads, %d Transfers/Thread, "
+    ausgeben("\n===== Testlauf: %d Konten, %d Threads, %d Transfers/Thread, "
            "Betrag 1..%d, Startguthaben %ld =====\n",
            num_accounts, num_threads, num_transfers, max_amount, startguthaben);
 
@@ -107,24 +123,24 @@ int testlauf(int num_accounts, int num_threads, int num_transfers,
     int ok = 1;
 
     for (int i = 0; i < NUM_ACCOUNTS; i++) {
-        printf("Konto %d: %ld\n", i, accounts[i].balance);
+        ausgeben("Konto %d: %ld\n", i, accounts[i].balance);
         sum += accounts[i].balance;
 
         if (accounts[i].balance < 0) {
-            printf("FEHLER: Konto %d ist negativ!\n", i);
+            ausgeben("FEHLER: Konto %d ist negativ!\n", i);
             ok = 0;
         }
     }
 
     long expected = (long)NUM_ACCOUNTS * startguthaben;
-    printf("Summe: %ld (erwartet %ld)\n", sum, expected);
+    ausgeben("Summe: %ld (erwartet %ld)\n", sum, expected);
 
     if (sum != expected) {
-        printf("FEHLER: Summe stimmt nicht!\n");
+        ausgeben("FEHLER: Summe stimmt nicht!\n");
         ok = 0;
     }
 
-    printf("Invarianten: %s\n", ok ? "OK" : "VERLETZT");
+    ausgeben("Invarianten: %s\n", ok ? "OK" : "VERLETZT");
 
     for (int i = 0; i < NUM_ACCOUNTS; i++) {
         pthread_mutex_destroy(&accounts[i].lock);
@@ -135,6 +151,12 @@ int testlauf(int num_accounts, int num_threads, int num_transfers,
 
 
 int main(void) {
+    ausgabe = fopen("ergebnisse.txt", "w");
+    if (ausgabe == NULL){
+        perror("Ergebnisdatei konnte nicht geöffnet werden");
+        return 1;
+    }
+
     // {Konten, Threads, Transfers pro Thread, max. Betrag, Startguthaben}
     int tests[][5] = {
         {10, 10, 50,  500, 1000},   // Ausgangskonfiguration
@@ -150,7 +172,8 @@ int main(void) {
         bestanden += testlauf(tests[i][0], tests[i][1], tests[i][2],
                               tests[i][3], tests[i][4]);
     }
-    printf("\n===== %d von %d Testläufen bestanden =====\n", bestanden, anzahl_tests);
+    ausgeben("\n===== %d von %d Testläufen bestanden =====\n", bestanden, anzahl_tests);
 
+    fclose(ausgabe);
     return bestanden == anzahl_tests ? 0 : 1;
 }

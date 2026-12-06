@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <stdarg.h>
 
 /* Ausgabeformat
 [Produzent p] legt ab:  K<kennung>=<wert>   -> Produzent p hat ein Element eingefügt
@@ -12,6 +13,21 @@
 */
 
 #define LEER -1   // Kennung für einen freien Platz
+
+FILE *ausgabe;   // Datei, in die die Ergebnisse zusätzlich geschrieben werden
+
+// schreibt gleichzeitig auf die Konsole und in die Ergebnisdatei
+void ausgeben(const char *format, ...){
+    va_list args;
+
+    va_start(args, format);
+    vprintf(format, args);
+    va_end(args);
+
+    va_start(args, format);
+    vfprintf(ausgabe, format, args);
+    va_end(args);
+}
 
 typedef struct {
     int kennung;
@@ -74,26 +90,26 @@ void rb_free(RingBuffer *rb){
 // Pufferzustand ausgeben (Aufrufer muss lock halten)
 void rb_print(RingBuffer *rb){
     // Zeile 1: Inhalt der Plätze
-    printf("              Puffer: [");
+    ausgeben("              Puffer: [");
     for (int i = 0; i < rb->kapazitaet; i++){
         if (rb->data[i].kennung == LEER) {
-            printf(" ---- ");
+            ausgeben(" ---- ");
         } else {
-            printf(" K%d=%-2d", rb->data[i].kennung, rb->data[i].wert);
+            ausgeben(" K%d=%-2d", rb->data[i].kennung, rb->data[i].wert);
         }
-        printf(i < rb->kapazitaet-1 ? "|" : "");
+        ausgeben(i < rb->kapazitaet-1 ? "|" : "");
     }
-    printf("]  (%d/%d belegt)\n", rb->count, rb->kapazitaet);
+    ausgeben("]  (%d/%d belegt)\n", rb->count, rb->kapazitaet);
 
     // Zeile 2: Markierung von head (H) und tail (T)
-    printf("                       ");
+    ausgeben("                       ");
     for (int i = 0; i < rb->kapazitaet; i++){
-        if (i == rb->head && i == rb->tail) printf("  H/T  ");
-        else if (i == rb->head)             printf("   H   ");
-        else if (i == rb->tail)             printf("   T   ");
-        else                                printf("       ");
+        if (i == rb->head && i == rb->tail) ausgeben("  H/T  ");
+        else if (i == rb->head)             ausgeben("   H   ");
+        else if (i == rb->tail)             ausgeben("   T   ");
+        else                                ausgeben("       ");
     }
-    printf("\n");
+    ausgeben("\n");
 }
 
 // element hinzufügen
@@ -119,7 +135,7 @@ bool rb_push(RingBuffer *rb, Element value, int prod_id){
         rb->head += 1;
     }
     if (rb->ausfuehrlich){
-        printf("[Produzent %d] legt ab:  K%d=%d\n", prod_id, value.kennung, value.wert);
+        ausgeben("[Produzent %d] legt ab:  K%d=%d\n", prod_id, value.kennung, value.wert);
         rb_print(rb);
     }
 
@@ -157,7 +173,7 @@ bool rb_pop(RingBuffer *rb, int kons_id){
     rb->gesehen[e.kennung] += 1;
 
     if (rb->ausfuehrlich){
-        printf("[Konsument %d] entnimmt: K%d=%d\n", kons_id, e.kennung, e.wert);
+        ausgeben("[Konsument %d] entnimmt: K%d=%d\n", kons_id, e.kennung, e.wert);
         rb_print(rb);
     }
 
@@ -170,7 +186,7 @@ bool rb_pop(RingBuffer *rb, int kons_id){
 void rb_close(RingBuffer *rb){
     pthread_mutex_lock(&rb->lock);
     rb->closed = true;
-    printf("[main]        Puffer geschlossen\n");
+    ausgeben("[main]        Puffer geschlossen\n");
     pthread_cond_broadcast(&rb->nicht_leer);
     pthread_cond_broadcast(&rb->nicht_voll);
     pthread_mutex_unlock(&rb->lock);
@@ -202,7 +218,7 @@ bool pruefe_genau_einmal(RingBuffer *rb, int anzahl_elemente){
     bool ok = true;
     for (int k = 0; k < anzahl_elemente; k++){
         if (rb->gesehen[k] != 1){
-            printf("FEHLER: K%d wurde %d-mal entnommen\n", k, rb->gesehen[k]);
+            ausgeben("FEHLER: K%d wurde %d-mal entnommen\n", k, rb->gesehen[k]);
             ok = false;
         }
     }
@@ -210,7 +226,7 @@ bool pruefe_genau_einmal(RingBuffer *rb, int anzahl_elemente){
 }
 
 bool testlauf(int kapazitaet, int anzahl_prod, int anzahl_kons, int elemente_pro_prod){
-    printf("\n===== Testlauf: Kapazität %d, %d Produzent(en), %d Konsument(en), %d Element(e) pro Produzent =====\n",
+    ausgeben("\n===== Testlauf: Kapazität %d, %d Produzent(en), %d Konsument(en), %d Element(e) pro Produzent =====\n",
            kapazitaet, anzahl_prod, anzahl_kons, elemente_pro_prod);
 
     int anzahl_elemente = anzahl_prod * elemente_pro_prod;
@@ -240,7 +256,7 @@ bool testlauf(int kapazitaet, int anzahl_prod, int anzahl_kons, int elemente_pro
     // Einfügeversuch nach dem Schließen
     Element spaet = { -1, -1 };
     bool eingefuegt = rb_push(&rb, spaet, -1);
-    printf("[main]        Einfügen nach Schließen: %s\n",
+    ausgeben("[main]        Einfügen nach Schließen: %s\n",
            eingefuegt ? "angenommen" : "abgelehnt");
 
     for (int i = 0; i < anzahl_kons; i++){
@@ -248,7 +264,7 @@ bool testlauf(int kapazitaet, int anzahl_prod, int anzahl_kons, int elemente_pro
     }
 
     bool ok = pruefe_genau_einmal(&rb, anzahl_elemente) && !eingefuegt;
-    printf("Ergebnis: %s (%d Elemente erzeugt)\n",
+    ausgeben("Ergebnis: %s (%d Elemente erzeugt)\n",
            ok ? "OK, jedes Element genau einmal entnommen" : "FEHLER", anzahl_elemente);
 
     rb_free(&rb);
@@ -256,6 +272,12 @@ bool testlauf(int kapazitaet, int anzahl_prod, int anzahl_kons, int elemente_pro
 }
 
 int main(void) {
+    ausgabe = fopen("ergebnisse.txt", "w");
+    if (ausgabe == NULL){
+        perror("Ergebnisdatei konnte nicht geöffnet werden");
+        return 1;
+    }
+
     // {Kapazität, Produzenten, Konsumenten, Elemente pro Produzent}
     int tests[][4] = {
         // Kapazität 1
@@ -283,6 +305,8 @@ int main(void) {
             bestanden++;
         }
     }
-    printf("\n===== %d von %d Testläufen bestanden =====\n", bestanden, anzahl_tests);
+    ausgeben("\n===== %d von %d Testläufen bestanden =====\n", bestanden, anzahl_tests);
+
+    fclose(ausgabe);
     return 0;
 }

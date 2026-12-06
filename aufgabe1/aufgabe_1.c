@@ -12,6 +12,8 @@ mehrere Zhreads erhöhen einen Zähler jeweils N-Mal
 
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <stdarg.h>
 #include <pthread.h>
 #include <time.h>
 #include <stdatomic.h>
@@ -19,6 +21,22 @@ mehrere Zhreads erhöhen einen Zähler jeweils N-Mal
 int zähler = 0;
 long n;
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+FILE *ausgabe;   // Datei, in die die Ergebnisse zusätzlich geschrieben werden
+
+
+// schreibt gleichzeitig auf die Konsole und in die Ergebnisdatei
+void ausgeben(const char *format, ...){
+    va_list args;
+
+    va_start(args, format);
+    vprintf(format, args);
+    va_end(args);
+
+    va_start(args, format);
+    vfprintf(ausgabe, format, args);
+    va_end(args);
+}
 
 
 // Hilfsfunktion: Zeit zwischen start und ende in Sekunden
@@ -86,37 +104,43 @@ void threadsTesten(int variante, int anzahlThreads, long anzahlN){
 
     clock_gettime(CLOCK_MONOTONIC, &ende);
 
-    printf("Threads: %d, N: %ld -> Ergebnis: %d, erwartet: %ld, Zeit: %f s\n",
-           anzahlThreads, anzahlN, zähler, anzahlThreads * anzahlN,
-           zeitDifferenz(start, ende));
+    ausgeben("Threads: %d, N: %ld -> Ergebnis: %d, erwartet: %ld, Zeit: %f s\n",
+             anzahlThreads, anzahlN, zähler, anzahlThreads * anzahlN,
+             zeitDifferenz(start, ende));
 }
 
 
 int main(){
+    ausgabe = fopen("ergebnisse_aufgabe_1.txt", "w");
+    if (ausgabe == NULL){
+        perror("Ergebnisdatei konnte nicht geöffnet werden");
+        return 1;
+    }
+
     int threadWerte[] = {1, 2, 4, 8};
     long nWerte[] = {1000, 10000, 100000};
 
-    printf("Variante 1: ungeschützt\n");
+    ausgeben("Variante 1: ungeschützt\n");
     for (int t = 0; t<4; t++){
         for (int k = 0; k<3; k++){
             threadsTesten(1, threadWerte[t], nWerte[k]);
         }
     }
 
-    printf("\nVariante 2: Mutex\n");
+    ausgeben("\nVariante 2: Mutex\n");
     for (int t = 0; t<4; t++){
         for (int k = 0; k<3; k++){
             threadsTesten(2, threadWerte[t], nWerte[k]);
         }
     }
 
-    printf("\nVariante 3: lokaler Zähler\n");
+    ausgeben("\nVariante 3: lokaler Zähler\n");
     for (int t = 0; t<4; t++){
         for (int k = 0; k<3; k++){
             threadsTesten(3, threadWerte[t], nWerte[k]);
         }
     }
 
-
+    fclose(ausgabe);
     return 0;
 }
