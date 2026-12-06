@@ -17,6 +17,8 @@ Testen Sie Kapazität eins und unterschiedliche Kombis von Produzenten und Konsu
 */
 
 #define RB_SIZE 4
+#define ANZAHL_ELEMENTE 3
+int gesehen[ANZAHL_ELEMENTE] = {0};
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
 typedef struct {
@@ -37,6 +39,11 @@ typedef struct {
     RingBuffer *rb;
     int id;
 } ConsArgs;
+
+typedef struct {
+    int kennung;
+    int wert;
+} Element;
 
 // initialisieren
 void rb_init(RingBuffer *rb){
@@ -89,6 +96,8 @@ bool rb_pop(RingBuffer *rb){
         } else {
             rb->tail += 1;
         }
+        // Objekt als gesehen deklarieren
+
         pthread_mutex_unlock(&lock);
         return true;
     }
@@ -125,6 +134,7 @@ void *produzent(void *arg){
     for (int i = 0; i < a->anzahl; i++){
         while (!rb_push(a->rb, a->werte[i])) {
             // Puffer voll: erneut versuchen
+            rb_push(a->rb, a->werte[i]);
         }
         rb_read(a->rb);
     }
@@ -144,7 +154,8 @@ int main(void) {
     rb_init(&rb);
 
     // Starte 1 Produzenten, erzeuge je 3 Elemente
-    int prod[] = {2, 4, 6};
+    // kennung:wert paar
+    int prod[] = {{0, 2}, {1, 4}, {2, 6}};
     ProdArgs args = { &rb, prod, 3 };
     pthread_t threadProd;
     pthread_create(&threadProd, NULL, produzent, &args);
