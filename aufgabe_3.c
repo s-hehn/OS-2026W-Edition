@@ -1,4 +1,3 @@
-
 // Kontotransfers
 /*
 Mehrere Thredss führen Überweisungen zwischen zufällig gewählten, verschiedenen Konten aus.
@@ -13,10 +12,13 @@ Summe aller Guthaben bleibt erhalten, keins darf negativ sein
 #include <pthread.h>
 
 
-#define NUM_ACCOUNTS  10
-#define NUM_THREADS   10
-#define NUM_TRANSFERS 50
-#define MAX_AMOUNT    500
+#define MAX_ACCOUNTS 100
+#define MAX_THREADS  100
+
+// werden pro Testlauf gesetzt
+int NUM_ACCOUNTS;
+int NUM_TRANSFERS;
+int MAX_AMOUNT;
 
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -25,7 +27,7 @@ typedef struct {
     pthread_mutex_t lock;
 } Account;
 
-Account accounts[NUM_ACCOUNTS];
+Account accounts[MAX_ACCOUNTS];
 
 void transfer(int from, int to, long amount) {
     
@@ -78,21 +80,30 @@ void *worker(void *arg){
 }
 
 
-int main(void) {
-    pthread_t threads[NUM_THREADS];
-    int ids[NUM_THREADS];
+int testlauf(int num_accounts, int num_threads, int num_transfers,
+             int max_amount, long startguthaben) {
+    printf("\n===== Testlauf: %d Konten, %d Threads, %d Transfers/Thread, "
+           "Betrag 1..%d, Startguthaben %ld =====\n",
+           num_accounts, num_threads, num_transfers, max_amount, startguthaben);
+
+    NUM_ACCOUNTS  = num_accounts;
+    NUM_TRANSFERS = num_transfers;
+    MAX_AMOUNT    = max_amount;
+
+    pthread_t threads[num_threads];
+    int ids[num_threads];
 
     for (int i = 0; i < NUM_ACCOUNTS; i++) {
-        accounts[i].balance = 1000;
+        accounts[i].balance = startguthaben;
         pthread_mutex_init(&accounts[i].lock, NULL);
     }
 
-    for (int i = 0; i < NUM_THREADS; i++) {
+    for (int i = 0; i < num_threads; i++) {
         ids[i] = i;
         pthread_create(&threads[i], NULL, worker, &ids[i]);
     }
 
-    for (int i = 0; i < NUM_THREADS; i++) {
+    for (int i = 0; i < num_threads; i++) {
         pthread_join(threads[i], NULL);
     }
 
@@ -109,7 +120,7 @@ int main(void) {
         }
     }
 
-    long expected = (long)NUM_ACCOUNTS * 1000;
+    long expected = (long)NUM_ACCOUNTS * startguthaben;
     printf("Summe: %ld (erwartet %ld)\n", sum, expected);
 
     if (sum != expected) {
@@ -123,5 +134,27 @@ int main(void) {
         pthread_mutex_destroy(&accounts[i].lock);
     }
 
-    return ok ? 0 : 1;
+    return ok;
+}
+
+
+int main(void) {
+    // {Konten, Threads, Transfers pro Thread, max. Betrag, Startguthaben}
+    int tests[][5] = {
+        {10, 10, 50,  500, 1000},   // Ausgangskonfiguration
+        { 2,  8, 50,  100, 1000},   // nur 2 Konten -> maximale Konkurrenz
+        { 3,  4, 50, 2000, 1000},   // Beträge oft größer als Guthaben
+        {50, 16, 50,  300,  500},   // viele Konten, viele Threads
+        {10,  1, 50,  500, 1000},   // ein Thread -> keine Konkurrenz
+    };
+    int anzahl_tests = sizeof(tests) / sizeof(tests[0]);
+
+    int bestanden = 0;
+    for (int i = 0; i < anzahl_tests; i++) {
+        bestanden += testlauf(tests[i][0], tests[i][1], tests[i][2],
+                              tests[i][3], tests[i][4]);
+    }
+    printf("\n===== %d von %d Testläufen bestanden =====\n", bestanden, anzahl_tests);
+
+    return bestanden == anzahl_tests ? 0 : 1;
 }
