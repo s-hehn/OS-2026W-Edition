@@ -22,7 +22,6 @@ double zeitDifferenz(struct timespec start, struct timespec ende){
     return (ende.tv_sec - start.tv_sec) + (ende.tv_nsec - start.tv_nsec) / 1e9;
 }
 
-
 // variante 1
 void* workerUngeschützterZugriff(void* arg){
     for (long i = 0; i<n; i++){
@@ -36,6 +35,9 @@ void ungeschützterZugriff(int anzahlThreads, long anzahlN){
     zähler = 0;
     n = anzahlN;
 
+    struct timespec start, ende;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+
     pthread_t threads[anzahlThreads];
     for (int i = 0; i<anzahlThreads; i++){
         pthread_create(&threads[i], NULL, workerUngeschützterZugriff, NULL);
@@ -44,8 +46,11 @@ void ungeschützterZugriff(int anzahlThreads, long anzahlN){
         pthread_join(threads[i], NULL);
     }
 
-    printf("Threads: %d, N: %ld -> Ergebnis: %d, erwartet: %ld\n",
-           anzahlThreads, anzahlN, zähler, anzahlThreads * anzahlN);
+    clock_gettime(CLOCK_MONOTONIC, &ende);
+
+    printf("Threads: %d, N: %ld -> Ergebnis: %d, erwartet: %ld, Zeit: %f s\n",
+           anzahlThreads, anzahlN, zähler, anzahlThreads * anzahlN,
+           zeitDifferenz(start, ende));
 }
 
 
