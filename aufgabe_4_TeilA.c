@@ -2,7 +2,7 @@
 
 /*
 mutex und bedingungsvariable für eine feste positive teilnehmerzahl
-kein thread daarf runde verlassen bevor alle teilnehmer angenommen sind
+kein thread darf runde verlassen bevor alle teilnehmer angenommen sind
 
 wiederverwendbarkeit derselben barriere über viele runden
 
@@ -24,15 +24,19 @@ typedef struct {
 
 Barrier barrier;
 
+int runde = 0;
+
 // int sum_threads = 0;
 void barrier_wait(int id){
     pthread_mutex_lock(&barrier.lock);
 
     barrier.count++;
-    printf("Thread %d angekommen (%d/%d)\n", id, barrier.count, barrier.n);
+    printf("Thread %d angekommen (%d/%d) Runde: %d\n", id, barrier.count, barrier.n, runde);
 
     if (barrier.count == barrier.n) {
         pthread_cond_broadcast(&barrier.cond);
+        barrier.count = 0;
+        runde += 1;
     } else {
         pthread_cond_wait(&barrier.cond, &barrier.lock);
     }
@@ -70,8 +74,6 @@ int main(void){
         pthread_join(threads[i], NULL);
     }
 
-    pthread_mutex_destroy;
-    pthread_cond_destroy;
 
 
     return 0;
