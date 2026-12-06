@@ -6,11 +6,17 @@ kein thread darf runde verlassen bevor alle teilnehmer angenommen sind
 
 wiederverwendbarkeit derselben barriere über viele runden
 
+teste:
+- viele kurze Runden
+- ungleich schnelle Teilnehmer
+- ein einzelner Teilnehmer
+
 */
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <pthread.h>
+#include <unistd.h>
 
 #define NUM_THREADS   5
 #define ANZAHL_RUNDEN 5
@@ -26,7 +32,6 @@ Barrier barrier;
 
 int runde = 0;
 
-// int sum_threads = 0;
 void barrier_wait(int id){
     pthread_mutex_lock(&barrier.lock);
 
@@ -46,6 +51,15 @@ void barrier_wait(int id){
 
 void *worker(void *arg){
     int id = *(int *)arg;
+    unsigned int seed = 1000 + id;
+
+    // pause der teilnehmer
+    for (int t=0; t<ANZAHL_RUNDEN; t++){
+        usleep(rand_r(&seed) % 5000);
+        barrier_wait(id);
+    }
+    return NULL;
+
 
     for (int t=0; t<ANZAHL_RUNDEN; t++){
         barrier_wait(id);
