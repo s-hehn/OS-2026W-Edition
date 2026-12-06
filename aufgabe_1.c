@@ -35,7 +35,6 @@ void* workerUngeschützterZugriff(void* arg){
     return NULL;
 }
 
-
 // variante 2: Mutex
 void* workerMutexGeschützt(void* arg){
     for (long i = 0; i<n; i++){
@@ -45,7 +44,6 @@ void* workerMutexGeschützt(void* arg){
     }
     return NULL;
 }
-
 
 // variante 3: lokaler Zähler
 void* workerLokalerZähler(void* arg){
