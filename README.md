@@ -1,6 +1,6 @@
 # Abgabe Übungsblatt 1 – Sarah Hehn
 
-Lösungen zu den Aufgaben 1–5 in C mit POSIX Threads. Der Bericht liegt als `bericht.pdf` bei.
+Lösungen zu den Aufgaben 1–5 in C mit POSIX Threads. Der Bericht liegt als `os_portfolio1_bericht.pdf` bei.
 
 ## Voraussetzungen
 
